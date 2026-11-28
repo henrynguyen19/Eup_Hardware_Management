@@ -211,7 +211,7 @@ async function callCRMSoap(staffId: number, sessionId: string, identity: string,
   const form = new URLSearchParams()
   form.append('MethodName', 'GetCustServiceByStaff')
   form.append('Param', JSON.stringify({
-    NotRead: 0,
+    NotRead: '0',
     Staff_ID: String(staffId),
     StartTime: fmt(startDate),
     EndTime:   fmt(endDate),
