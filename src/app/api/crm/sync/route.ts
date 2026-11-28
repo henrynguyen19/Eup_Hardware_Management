@@ -202,10 +202,20 @@ interface CRMTicket {
 }
 interface CRMResponse { status: number; error: string; result: CRMTicket[] }
 
-async function callCRMSoap(staffId: number, sessionId: string, identity: string, url: string): Promise<CRMTicket[]> {
+async function callCRMSoap(staffId: number, sessionId: string, identity: string, url: string, days = 90): Promise<CRMTicket[]> {
+  // Giới hạn theo ngày để tránh timeout khi fetch toàn bộ lịch sử
+  const endDate   = new Date()
+  const startDate = new Date(endDate.getTime() - days * 86400_000)
+  const fmt = (d: Date) => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`
+
   const form = new URLSearchParams()
   form.append('MethodName', 'GetCustServiceByStaff')
-  form.append('Param', JSON.stringify({ NotRead: '0', Staff_ID: String(staffId) }))
+  form.append('Param', JSON.stringify({
+    NotRead: 0,
+    Staff_ID: String(staffId),
+    StartTime: fmt(startDate),
+    EndTime:   fmt(endDate),
+  }))
   form.append('SESSION_ID', sessionId)
   form.append('IDENTITY', identity)
   const headers: Record<string, string> = { 'Content-Type': 'application/x-www-form-urlencoded' }
@@ -215,7 +225,7 @@ async function callCRMSoap(staffId: number, sessionId: string, identity: string,
     method: 'POST',
     headers,
     body: form.toString(),
-    signal: AbortSignal.timeout(90_000),
+    signal: AbortSignal.timeout(50_000),  // 50s < Vercel 60s limit → ta nhận error rõ ràng
   })
   if (!resp.ok) throw new Error(`CRM HTTP ${resp.status}`)
   const rawText = await resp.text()
