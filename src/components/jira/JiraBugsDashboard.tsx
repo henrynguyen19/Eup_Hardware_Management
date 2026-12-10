@@ -36,9 +36,10 @@ function DueDateBadge({ dateStr }: { dateStr: string | null }) {
 interface Props { userEmail: string; isAdmin: boolean }
 
 export default function JiraBugsDashboard({ userEmail, isAdmin }: Props) {
-  const [bugs, setBugs]       = useState<JiraBug[]>([])
-  const [loading, setLoading] = useState(false)
-  const [error, setError]     = useState<string | null>(null)
+  const [bugs, setBugs]               = useState<JiraBug[]>([])
+  const [loading, setLoading]         = useState(false)
+  const [error, setError]             = useState<string | null>(null)
+  const [refreshingKey, setRefreshingKey] = useState<string | null>(null)
   const [filterReporter, setFilterReporter] = useState('all')
   const [filterStatus, setFilterStatus]     = useState('all')
   const [search, setSearch]                 = useState('')
@@ -52,6 +53,40 @@ export default function JiraBugsDashboard({ userEmail, isAdmin }: Props) {
       setBugs(json.bugs ?? [])
     } catch (e) { setError(String(e)) }
     finally { setLoading(false) }
+  }
+
+  async function refreshBug(issue_key: string) {
+    setRefreshingKey(issue_key)
+    try {
+      const res  = await fetch('/api/jira/bugs/refresh', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ issue_key }),
+      })
+      const json = await res.json()
+      if (json.error) { alert(`Lỗi refresh ${issue_key}: ${json.error}`); return }
+      const d = json.data
+      setBugs(prev => prev.map(b => {
+        if (b.issue_key !== issue_key) return b
+        // Cập nhật các trường từ Jira, giữ nguyên trường từ sheet
+        const linked_issues = d.linked_issues ?? []
+        let due_date_jira:    string | null = d.duedate ?? null
+        let due_date_source:  string        = due_date_jira ? 'parent' : 'none'
+        if (!due_date_jira) {
+          const fb = linked_issues.find((l: { duedate: string | null }) => l.duedate)
+          if (fb) { due_date_jira = fb.duedate; due_date_source = `linked:${fb.key}` }
+        }
+        let assignee:        string | null = d.assignee ?? null
+        let assignee_source: string        = assignee ? 'parent' : 'none'
+        if (!assignee) {
+          const fb = linked_issues.find((l: { assignee: string | null }) => l.assignee)
+          if (fb) { assignee = fb.assignee; assignee_source = `linked:${fb.key}` }
+        }
+        return { ...b, summary: d.summary, status: d.status, status_color: d.status_color,
+          due_date_jira, due_date_source, assignee, assignee_source, linked_issues }
+      }))
+    } catch (e) { alert(`Lỗi: ${String(e)}`) }
+    finally { setRefreshingKey(null) }
   }
 
   useEffect(() => { load() }, [])
@@ -161,7 +196,7 @@ export default function JiraBugsDashboard({ userEmail, isAdmin }: Props) {
                 <table className="w-full text-xs">
                   <thead className="bg-gray-50 border-b border-gray-200">
                     <tr>
-                      {['#','Issue','Summary','Reporter','Loại Bug','Ngày tạo','Due Date (Sheet)','Due Date (Jira)','Done Date','Status Jira'].map(h => (
+                      {['#','Issue','Summary','Reporter','Loại Bug','Ngày tạo','Due Date (Sheet)','Due Date (Jira)','Done Date','Status Jira',''].map(h => (
                         <th key={h} className="text-left px-3 py-3 text-gray-500 font-medium whitespace-nowrap">{h}</th>
                       ))}
                     </tr>
@@ -194,6 +229,18 @@ export default function JiraBugsDashboard({ userEmail, isAdmin }: Props) {
                           <td className="px-3 py-2.5 whitespace-nowrap"><DueDateBadge dateStr={bug.due_date_jira} /></td>
                           <td className="px-3 py-2.5 text-gray-500 whitespace-nowrap">{bug.done_date || <span className="text-gray-300">—</span>}</td>
                           <td className="px-3 py-2.5"><StatusBadge status={bug.status} color={bug.status_color} /></td>
+                          <td className="px-3 py-2.5">
+                            <button
+                              onClick={() => refreshBug(bug.issue_key)}
+                              disabled={refreshingKey === bug.issue_key || loading}
+                              title={`Làm mới ${bug.issue_key} từ Jira`}
+                              className="p-1 rounded text-gray-400 hover:text-blue-600 hover:bg-blue-50 transition disabled:opacity-40"
+                            >
+                              {refreshingKey === bug.issue_key ? (
+                                <span className="inline-block w-3 h-3 border border-blue-500 border-t-transparent rounded-full animate-spin" />
+                              ) : '🔄'}
+                            </button>
+                          </td>
                         </tr>
                       )
                     })}
