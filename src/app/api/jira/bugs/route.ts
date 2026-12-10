@@ -82,7 +82,7 @@ function statusColor(name: string) {
   return 'gray'
 }
 
-// ── Fetch tất cả Jira issues bằng 1 JQL search (tránh rate-limit) ────────────
+// ── Fetch tất cả Jira issues bằng POST search (tránh rate-limit & URL-length limit) ────────────
 async function fetchAllJiraIssues(
   issueKeys: string[],
   auth: string
@@ -93,24 +93,32 @@ async function fetchAllJiraIssues(
   const result = new Map()
   if (issueKeys.length === 0) return result
 
-  const fields = 'summary,status,duedate,assignee,issuelinks'
-  const pageSize = 100
+  const fields = ['summary', 'status', 'duedate', 'assignee', 'issuelinks']
+  const pageSize = 50  // nhỏ hơn để tránh timeout
 
   for (let start = 0; start < issueKeys.length; start += pageSize) {
     const batch = issueKeys.slice(start, start + pageSize)
     const jql   = `issueKey in (${batch.join(',')}) ORDER BY created DESC`
-    const url   = `${JIRA_BASE}/rest/api/3/search?jql=${encodeURIComponent(jql)}&fields=${fields}&maxResults=${pageSize}`
 
+    // Dùng POST để tránh URL-length limit với nhiều issue keys
     try {
-      const res = await fetch(url, {
-        headers: { Authorization: `Basic ${auth}`, Accept: 'application/json' },
+      const res = await fetch(`${JIRA_BASE}/rest/api/3/search`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Basic ${auth}`,
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ jql, fields, maxResults: pageSize }),
         cache: 'no-store',
       })
       if (!res.ok) {
-        console.error('[fetchAllJiraIssues] search failed:', res.status, await res.text().catch(() => ''))
+        const errText = await res.text().catch(() => '')
+        console.error(`[fetchAllJiraIssues] batch[${start}] POST failed: ${res.status}`, errText.slice(0, 200))
         continue
       }
       const data = await res.json()
+      console.log(`[fetchAllJiraIssues] batch[${start}] got ${data.issues?.length ?? 0}/${batch.length} issues`)
       for (const issue of (data.issues ?? [])) {
         result.set(issue.key, {
           summary:      issue.fields?.summary ?? '',
@@ -122,9 +130,10 @@ async function fetchAllJiraIssues(
         })
       }
     } catch (err) {
-      console.error('[fetchAllJiraIssues] batch error:', err)
+      console.error(`[fetchAllJiraIssues] batch[${start}] error:`, err)
     }
   }
+  console.log(`[fetchAllJiraIssues] total fetched: ${result.size}/${issueKeys.length}`)
   return result
 }
 
@@ -276,11 +285,16 @@ export async function GET(req: NextRequest) {
       }
 
       if (upsertRows.length > 0) {
-        await supabase.from('jira_bugs_cache').upsert(
-          upsertRows.map(r => ({ ...r, updated_at: new Date().toISOString() })),
-          { onConflict: 'issue_key' }
-        )
-        console.log(`[jira/bugs] upserted ${upsertRows.length} rows to cache`)
+        try {
+          const { error: upsertErr } = await supabase.from('jira_bugs_cache').upsert(
+            upsertRows.map(r => ({ ...r, updated_at: new Date().toISOString() })),
+            { onConflict: 'issue_key' }
+          )
+          if (upsertErr) console.error('[jira/bugs] upsert error (table may not exist):', upsertErr.message)
+          else console.log(`[jira/bugs] upserted ${upsertRows.length} rows to cache`)
+        } catch (upsertEx) {
+          console.error('[jira/bugs] upsert exception:', upsertEx)
+        }
       }
     }
 
