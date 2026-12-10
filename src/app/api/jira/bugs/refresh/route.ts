@@ -115,7 +115,11 @@ export async function POST(req: NextRequest) {
       updated_at:   new Date().toISOString(),
     }
 
-    await supabase.from('jira_bugs_cache').upsert(cacheRow, { onConflict: 'issue_key' })
+    await supabase.from('jira_bugs').upsert({
+      ...cacheRow,
+      jira_updated_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    }, { onConflict: 'issue_key' })
     console.log(`[jira/bugs/refresh] refreshed ${issue_key} → status=${cacheRow.status} closed=${is_closed}`)
 
     return NextResponse.json({ ok: true, data: cacheRow })
