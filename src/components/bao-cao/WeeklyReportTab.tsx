@@ -46,6 +46,20 @@ interface SheetsSummary {
   locations:  SheetsKV[]
 }
 
+// Dữ liệu từ Nhập liệu (sua-chua) — compatible với WeeklySummary nhưng có thêm byFault
+interface NhapLieuFault {
+  fault: string
+  total: number
+  byDevice: Record<string, number>
+}
+interface NhapLieuExtra {
+  weeks: { id: string; week_label: string; date_start: string; date_end: string }[]
+  byFault: NhapLieuFault[]
+  allDevices: string[]
+  pending: number
+  hint?: string
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Constants
 // ─────────────────────────────────────────────────────────────────────────────
@@ -134,8 +148,10 @@ export default function WeeklyReportTab() {
   const dw = defaultWeek()
   const [from, setFrom]             = useState(dw.from)
   const [to,   setTo]               = useState(dw.to)
+  const [dataSource,  setDataSource]  = useState<'nhap-lieu' | 'crm'>('nhap-lieu')
   const [repairData,  setRepairData]  = useState<WeeklySummary | null>(null)
   const [repairErr,   setRepairErr]   = useState<ErrorMatrix | null>(null)
+  const [nlExtra,     setNlExtra]     = useState<NhapLieuExtra | null>(null)   // extra data từ Nhập liệu
   const [hotroData,   setHotroData]   = useState<HotroDetail | null>(null)
   const [sheetsData,  setSheetsData]  = useState<SheetsSummary | null>(null)
   const [loading,     setLoading]     = useState(false)
@@ -157,17 +173,40 @@ export default function WeeklyReportTab() {
 
   async function load() {
     setLoading(true)
+    setRepairData(null); setRepairErr(null); setNlExtra(null)
     try {
-      const [r1, r2, r3, r4] = await Promise.all([
-        fetch(`/api/repair-tracking/weekly-summary?from=${from}&to=${to}`).then(r => r.json()),
-        fetch(`/api/repair-tracking/weekly-error-matrix?from=${from}&to=${to}`).then(r => r.json()),
-        fetch(`/api/ho-tro/weekly-detail?from=${from}&to=${to}`).then(r => r.json()),
-        fetch(`/api/ho-tro/weekly-sheets-summary?from=${from}&to=${to}`).then(r => r.json()),
-      ])
-      if (!r1.error) setRepairData(r1)
-      if (!r2.error) setRepairErr(r2)
-      if (!r3.error) setHotroData(r3)
-      if (!r4.error) setSheetsData(r4)
+      if (dataSource === 'nhap-lieu') {
+        // Nhập liệu: đọc từ repair_stats / repair_totals
+        const [r1, r3, r4] = await Promise.all([
+          fetch(`/api/sua-chua/weekly-summary?from=${from}&to=${to}`).then(r => r.json()),
+          fetch(`/api/ho-tro/weekly-detail?from=${from}&to=${to}`).then(r => r.json()),
+          fetch(`/api/ho-tro/weekly-sheets-summary?from=${from}&to=${to}`).then(r => r.json()),
+        ])
+        if (!r1.error) {
+          setRepairData(r1)                   // fields compatible với WeeklySummary
+          setNlExtra({
+            weeks:      r1.weeks      ?? [],
+            byFault:    r1.byFault    ?? [],
+            allDevices: r1.allDevices ?? [],
+            pending:    r1.pending    ?? 0,
+            hint:       r1.hint,
+          })
+        }
+        if (!r3.error) setHotroData(r3)
+        if (!r4.error) setSheetsData(r4)
+      } else {
+        // CRM / Hashtag: đọc từ repair_items (luồng cũ)
+        const [r1, r2, r3, r4] = await Promise.all([
+          fetch(`/api/repair-tracking/weekly-summary?from=${from}&to=${to}`).then(r => r.json()),
+          fetch(`/api/repair-tracking/weekly-error-matrix?from=${from}&to=${to}`).then(r => r.json()),
+          fetch(`/api/ho-tro/weekly-detail?from=${from}&to=${to}`).then(r => r.json()),
+          fetch(`/api/ho-tro/weekly-sheets-summary?from=${from}&to=${to}`).then(r => r.json()),
+        ])
+        if (!r1.error) setRepairData(r1)
+        if (!r2.error) setRepairErr(r2)
+        if (!r3.error) setHotroData(r3)
+        if (!r4.error) setSheetsData(r4)
+      }
     } catch (e) {
       console.error('WeeklyReportTab load error:', e)
     } finally {
@@ -319,6 +358,22 @@ export default function WeeklyReportTab() {
 
       {/* ── Controls ───────────────────────────────────────────────────── */}
       <div className="flex flex-wrap gap-3 items-end bg-white border border-gray-200 rounded-xl p-4">
+        {/* Data source toggle */}
+        <div>
+          <label className="block text-xs text-gray-500 mb-1">Nguồn dữ liệu sửa chữa</label>
+          <div className="flex rounded-lg border border-gray-200 overflow-hidden text-sm">
+            <button
+              onClick={() => setDataSource('nhap-lieu')}
+              className={`px-3 py-1.5 font-medium transition ${dataSource === 'nhap-lieu' ? 'bg-indigo-600 text-white' : 'bg-white text-gray-500 hover:bg-gray-50'}`}>
+              📋 Nhập liệu
+            </button>
+            <button
+              onClick={() => setDataSource('crm')}
+              className={`px-3 py-1.5 font-medium transition border-l border-gray-200 ${dataSource === 'crm' ? 'bg-indigo-600 text-white' : 'bg-white text-gray-500 hover:bg-gray-50'}`}>
+              🔗 CRM / Hashtag
+            </button>
+          </div>
+        </div>
         <div>
           <label className="block text-xs text-gray-500 mb-1">Từ ngày</label>
           <input type="date" value={from} onChange={e => setFrom(e.target.value)}
@@ -550,7 +605,77 @@ export default function WeeklyReportTab() {
             )
           })()}
 
-          {repairData.total === 0 && (
+          {/* ── Nhập liệu extra: byFault bảng lỗi theo loại thiết bị ── */}
+          {dataSource === 'nhap-lieu' && nlExtra && nlExtra.byFault.length > 0 && (
+            <div>
+              <p className="text-xs font-semibold text-gray-400 mb-2 uppercase tracking-widest">
+                BẢNG LỖI THEO LOẠI THIẾT BỊ — Nguồn: Nhập liệu
+                {nlExtra.pending > 0 && (
+                  <span className="ml-2 normal-case font-normal text-amber-500">({nlExtra.pending} thiết bị đang chờ)</span>
+                )}
+              </p>
+              {nlExtra.hint && (
+                <p className="text-xs text-amber-600 mb-2 italic">{nlExtra.hint}</p>
+              )}
+              <div className="overflow-x-auto rounded-xl border border-gray-200 text-xs">
+                <table className="w-full border-collapse">
+                  <thead>
+                    <tr className="bg-slate-700 text-white text-xs">
+                      <th className="text-left px-3 py-2.5 font-semibold min-w-[120px]">Loại lỗi</th>
+                      {nlExtra.allDevices.map(dev => (
+                        <th key={dev} className="px-2 py-2.5 font-semibold text-center whitespace-nowrap">{dev}</th>
+                      ))}
+                      <th className="px-3 py-2.5 font-bold text-center">Tổng</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {nlExtra.byFault.map((row, i) => (
+                      <tr key={row.fault} className={`border-b border-gray-100 ${i % 2 === 0 ? 'bg-white' : 'bg-gray-50/50'}`}>
+                        <td className="px-3 py-2 font-medium text-gray-700">{row.fault || '(không ghi)'}</td>
+                        {nlExtra.allDevices.map(dev => {
+                          const count = row.byDevice[dev] ?? 0
+                          const pct   = row.total ? Math.round(count / row.total * 100) : 0
+                          return (
+                            <td key={dev} className="px-2 py-2 text-center">
+                              {count > 0 ? (
+                                <span className="font-semibold text-indigo-700">{count}
+                                  <span className="text-[10px] text-gray-400 ml-0.5">({pct}%)</span>
+                                </span>
+                              ) : <span className="text-gray-300">—</span>}
+                            </td>
+                          )
+                        })}
+                        <td className="px-3 py-2 text-center font-bold text-gray-800">{row.total}</td>
+                      </tr>
+                    ))}
+                    <tr className="border-t-2 border-gray-300 bg-slate-50 font-bold">
+                      <td className="px-3 py-2 text-gray-700">Tổng cộng</td>
+                      {nlExtra.allDevices.map(dev => {
+                        const total = nlExtra.byFault.reduce((s, r) => s + (r.byDevice[dev] ?? 0), 0)
+                        return <td key={dev} className="px-2 py-2 text-center text-indigo-700">{total || '—'}</td>
+                      })}
+                      <td className="px-3 py-2 text-center font-bold text-gray-800">
+                        {nlExtra.byFault.reduce((s, r) => s + r.total, 0)}
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              {nlExtra.weeks.length > 0 && (
+                <p className="text-xs text-gray-400 mt-2">
+                  Tuần trong khoảng: {nlExtra.weeks.map(w => w.week_label || w.id).join(', ')}
+                </p>
+              )}
+            </div>
+          )}
+
+          {repairData.total === 0 && dataSource === 'nhap-lieu' && (
+            <div className="text-center py-10 text-gray-400 text-sm">
+              Không tìm thấy dữ liệu nhập liệu cho khoảng thời gian này.
+              {nlExtra?.hint && <p className="mt-1 text-amber-500 text-xs">{nlExtra.hint}</p>}
+            </div>
+          )}
+          {repairData.total === 0 && dataSource === 'crm' && (
             <div className="text-center py-10 text-gray-400 text-sm">
               Không có thiết bị nào hoàn thành trong khoảng thời gian này.
             </div>
