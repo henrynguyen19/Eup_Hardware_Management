@@ -223,26 +223,38 @@ export async function GET(req: NextRequest) {
     const sheetBugs   = await fetchSheetBugs()
     const allKeys     = sheetBugs.map(b => b.issue_key)
 
-    // ── Load cache từ Supabase ────────────────────────────────────────────────
-    const { data: cacheRows } = await supabase
-      .from('jira_bugs_cache')
-      .select('issue_key,summary,status,status_color,duedate,assignee,linked_issues,is_closed')
-      .in('issue_key', allKeys)
-    const cache = new Map<string, CacheRow>(
-      (cacheRows ?? []).map(r => [r.issue_key, r as CacheRow])
-    )
+    // ── Load cache từ Supabase (graceful: nếu bảng chưa tồn tại thì bỏ qua cache) ───────
+    let cache = new Map<string, CacheRow>()
+    let cacheEnabled = false
+    try {
+      const { data: cacheRows, error: cacheErr } = await supabase
+        .from('jira_bugs_cache')
+        .select('issue_key,summary,status,status_color,duedate,assignee,linked_issues,is_closed')
+        .in('issue_key', allKeys)
+      if (cacheErr) {
+        console.warn('[jira/bugs] cache table not available:', cacheErr.message, '— fetching all from Jira')
+      } else {
+        cache = new Map<string, CacheRow>(
+          (cacheRows ?? []).map(r => [r.issue_key, r as CacheRow])
+        )
+        cacheEnabled = true
+      }
+    } catch (cacheEx) {
+      console.warn('[jira/bugs] cache load exception:', cacheEx, '— fetching all from Jira')
+    }
 
     // ── Chỉ fetch Jira cho bugs CHƯA đóng (hoặc chưa có trong cache) ─────────
     const needFetch = sheetBugs.filter(b => {
+      if (!cacheEnabled) return true          // cache không có → fetch tất cả
       const c = cache.get(b.issue_key)
-      return !c || !c.is_closed   // chưa cache hoặc chưa closed → cần refresh
+      return !c || !c.is_closed               // chưa cache hoặc chưa closed → refresh
     })
-    console.log(`[jira/bugs] cache=${cache.size} total=${allKeys.length} needFetch=${needFetch.length}`)
+    console.log(`[jira/bugs] cacheEnabled=${cacheEnabled} cache=${cache.size} total=${allKeys.length} needFetch=${needFetch.length}`)
 
     if (needFetch.length > 0) {
       const fetchKeys = needFetch.map(b => b.issue_key)
 
-      // Batch fetch parent issues
+      // Batch fetch parent issues (POST để tránh URL-length limit)
       const jiraMap = await fetchAllJiraIssues(fetchKeys, auth)
 
       // Batch fetch linked issues
@@ -253,9 +265,9 @@ export async function GET(req: NextRequest) {
           if (key) linkedKeysSet.add(key)
         }
       }
-      const linkedMap = await fetchAllJiraIssues([...linkedKeysSet], auth)
+      const linkedMap = linkedKeysSet.size > 0 ? await fetchAllJiraIssues([...linkedKeysSet], auth) : new Map()
 
-      // Upsert vào cache
+      // Cập nhật cache trong memory + upsert vào Supabase nếu bảng tồn tại
       const upsertRows: CacheRow[] = []
       for (const bug of needFetch) {
         const d = jiraMap.get(bug.issue_key)
@@ -284,13 +296,13 @@ export async function GET(req: NextRequest) {
         upsertRows.push(row)
       }
 
-      if (upsertRows.length > 0) {
+      if (cacheEnabled && upsertRows.length > 0) {
         try {
           const { error: upsertErr } = await supabase.from('jira_bugs_cache').upsert(
             upsertRows.map(r => ({ ...r, updated_at: new Date().toISOString() })),
             { onConflict: 'issue_key' }
           )
-          if (upsertErr) console.error('[jira/bugs] upsert error (table may not exist):', upsertErr.message)
+          if (upsertErr) console.error('[jira/bugs] upsert error:', upsertErr.message)
           else console.log(`[jira/bugs] upserted ${upsertRows.length} rows to cache`)
         } catch (upsertEx) {
           console.error('[jira/bugs] upsert exception:', upsertEx)
