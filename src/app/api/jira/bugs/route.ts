@@ -75,16 +75,6 @@ async function fetchSheetBugs(): Promise<Omit<JiraBug,
   return bugs
 }
 
-// ── Fetch single Jira issue (lightweight) ────────────────────
-async function fetchJiraIssueRaw(issueKey: string, auth: string) {
-  const res = await fetch(
-    `${JIRA_BASE}/rest/api/3/issue/${issueKey}?fields=duedate,summary,status,assignee,issuelinks`,
-    { headers: { Authorization: `Basic ${auth}`, Accept: 'application/json' }, cache: 'no-store' }
-  )
-  if (!res.ok) return null
-  return res.json()
-}
-
 function statusColor(name: string) {
   const n = name.toLowerCase()
   if (n.includes('done') || n.includes('closed') || n.includes('resolved')) return 'green'
@@ -92,86 +82,50 @@ function statusColor(name: string) {
   return 'gray'
 }
 
-// ── Fetch Jira issue + resolve duedate/assignee from linked items ──
-async function fetchJiraIssue(issueKey: string, auth: string): Promise<{
-  duedate: string | null
-  due_date_source: string
-  assignee: string | null
-  assignee_source: string
-  summary: string
-  status: string
-  status_color: string
-  linked_issues: JiraBug['linked_issues']
-}> {
-  const empty = {
-    duedate: null, due_date_source: 'none',
-    assignee: null, assignee_source: 'none',
-    summary: '', status: '', status_color: 'gray', linked_issues: [],
-  }
+// ── Fetch tất cả Jira issues bằng 1 JQL search (tránh rate-limit) ────────────
+async function fetchAllJiraIssues(
+  issueKeys: string[],
+  auth: string
+): Promise<Map<string, {
+  summary: string; status: string; status_color: string
+  duedate: string | null; assignee: string | null; issuelinks: unknown[]
+}>> {
+  const result = new Map()
+  if (issueKeys.length === 0) return result
 
-  try {
-    const j = await fetchJiraIssueRaw(issueKey, auth)
-    if (!j) return empty
+  const fields = 'summary,status,duedate,assignee,issuelinks'
+  const pageSize = 100
 
-    const parentDuedate:  string | null = j.fields?.duedate ?? null
-    const parentAssignee: string | null = j.fields?.assignee?.displayName ?? null
-    const parentSummary:  string        = j.fields?.summary ?? ''
-    const parentStatus:   string        = j.fields?.status?.name ?? ''
+  for (let start = 0; start < issueKeys.length; start += pageSize) {
+    const batch = issueKeys.slice(start, start + pageSize)
+    const jql   = `issueKey in (${batch.join(',')}) ORDER BY created DESC`
+    const url   = `${JIRA_BASE}/rest/api/3/search?jql=${encodeURIComponent(jql)}&fields=${fields}&maxResults=${pageSize}`
 
-    // Parse issuelinks — collect all linked EPB keys
-    const issuelinks: { key: string; linkType: string }[] = []
-    for (const link of (j.fields?.issuelinks ?? [])) {
-      const linked = link.outwardIssue ?? link.inwardIssue
-      if (!linked?.key) continue
-      issuelinks.push({ key: linked.key, linkType: link.type?.name ?? '' })
-    }
-
-    // Fetch all linked issues concurrently
-    const linkedDetails = await Promise.all(
-      issuelinks.map(async ({ key }) => {
-        try {
-          const lj = await fetchJiraIssueRaw(key, auth)
-          if (!lj) return null
-          return {
-            key,
-            summary:  (lj.fields?.summary ?? '') as string,
-            status:   (lj.fields?.status?.name ?? '') as string,
-            duedate:  (lj.fields?.duedate ?? null) as string | null,
-            assignee: (lj.fields?.assignee?.displayName ?? null) as string | null,
-          }
-        } catch { return null }
+    try {
+      const res = await fetch(url, {
+        headers: { Authorization: `Basic ${auth}`, Accept: 'application/json' },
+        cache: 'no-store',
       })
-    )
-    const linked_issues = linkedDetails.filter(Boolean) as JiraBug['linked_issues']
-
-    // Resolve duedate: parent first, then first linked that has one
-    let duedate: string | null = parentDuedate
-    let due_date_source = parentDuedate ? 'parent' : 'none'
-    if (!duedate) {
-      const fallback = linked_issues.find(l => l.duedate)
-      if (fallback) { duedate = fallback.duedate; due_date_source = `linked:${fallback.key}` }
+      if (!res.ok) {
+        console.error('[fetchAllJiraIssues] search failed:', res.status, await res.text().catch(() => ''))
+        continue
+      }
+      const data = await res.json()
+      for (const issue of (data.issues ?? [])) {
+        result.set(issue.key, {
+          summary:      issue.fields?.summary ?? '',
+          status:       issue.fields?.status?.name ?? '',
+          status_color: statusColor(issue.fields?.status?.name ?? ''),
+          duedate:      issue.fields?.duedate ?? null,
+          assignee:     issue.fields?.assignee?.displayName ?? null,
+          issuelinks:   issue.fields?.issuelinks ?? [],
+        })
+      }
+    } catch (err) {
+      console.error('[fetchAllJiraIssues] batch error:', err)
     }
-
-    // Resolve assignee: parent first, then first linked that has one
-    let assignee: string | null = parentAssignee
-    let assignee_source = parentAssignee ? 'parent' : 'none'
-    if (!assignee) {
-      const fallback = linked_issues.find(l => l.assignee)
-      if (fallback) { assignee = fallback.assignee; assignee_source = `linked:${fallback.key}` }
-    }
-
-    return {
-      duedate, due_date_source,
-      assignee, assignee_source,
-      summary: parentSummary,
-      status:  parentStatus,
-      status_color: statusColor(parentStatus),
-      linked_issues,
-    }
-  } catch (err) {
-    console.error('[fetchJiraIssue] error for', issueKey, err)
-    return empty
   }
+  return result
 }
 
 // ── GET ───────────────────────────────────────────────────────
@@ -221,24 +175,121 @@ export async function GET(req: NextRequest) {
   const auth = Buffer.from(`${email}:${token}`).toString('base64')
 
 
+  type CacheRow = {
+    issue_key: string; summary: string; status: string; status_color: string
+    duedate: string | null; assignee: string | null
+    linked_issues: JiraBug['linked_issues']; is_closed: boolean
+  }
+
+  function assembleBug(
+    bug: Awaited<ReturnType<typeof fetchSheetBugs>>[number],
+    cached: CacheRow,
+  ): JiraBug {
+    const linked_issues = cached.linked_issues ?? []
+    let due_date_jira:   string | null = cached.duedate ?? null
+    let due_date_source: string        = due_date_jira ? 'parent' : 'none'
+    if (!due_date_jira) {
+      const fb = linked_issues.find(l => l.duedate)
+      if (fb) { due_date_jira = fb.duedate; due_date_source = `linked:${fb.key}` }
+    }
+    let assignee:        string | null = cached.assignee ?? null
+    let assignee_source: string        = assignee ? 'parent' : 'none'
+    if (!assignee) {
+      const fb = linked_issues.find(l => l.assignee)
+      if (fb) { assignee = fb.assignee; assignee_source = `linked:${fb.key}` }
+    }
+    return {
+      ...bug,
+      due_date_jira, due_date_source,
+      assignee, assignee_source,
+      summary:      cached.summary,
+      status:       cached.status,
+      status_color: cached.status_color,
+      linked_issues,
+    }
+  }
+
   try {
-    const sheetBugs = await fetchSheetBugs()
-    const enriched = await Promise.all(
-      sheetBugs.map(async bug => {
-        const d = await fetchJiraIssue(bug.issue_key, auth)
-        return {
-          ...bug,
-          due_date_jira:   d.duedate,
-          due_date_source: d.due_date_source,
-          assignee:        d.assignee,
-          assignee_source: d.assignee_source,
-          summary:         d.summary,
-          status:          d.status,
-          status_color:    d.status_color,
-          linked_issues:   d.linked_issues,
-        } satisfies JiraBug
-      })
+    const supabase    = createSupabaseServerClient()
+    const sheetBugs   = await fetchSheetBugs()
+    const allKeys     = sheetBugs.map(b => b.issue_key)
+
+    // ── Load cache từ Supabase ────────────────────────────────────────────────
+    const { data: cacheRows } = await supabase
+      .from('jira_bugs_cache')
+      .select('issue_key,summary,status,status_color,duedate,assignee,linked_issues,is_closed')
+      .in('issue_key', allKeys)
+    const cache = new Map<string, CacheRow>(
+      (cacheRows ?? []).map(r => [r.issue_key, r as CacheRow])
     )
+
+    // ── Chỉ fetch Jira cho bugs CHƯA đóng (hoặc chưa có trong cache) ─────────
+    const needFetch = sheetBugs.filter(b => {
+      const c = cache.get(b.issue_key)
+      return !c || !c.is_closed   // chưa cache hoặc chưa closed → cần refresh
+    })
+    console.log(`[jira/bugs] cache=${cache.size} total=${allKeys.length} needFetch=${needFetch.length}`)
+
+    if (needFetch.length > 0) {
+      const fetchKeys = needFetch.map(b => b.issue_key)
+
+      // Batch fetch parent issues
+      const jiraMap = await fetchAllJiraIssues(fetchKeys, auth)
+
+      // Batch fetch linked issues
+      const linkedKeysSet = new Set<string>()
+      for (const info of jiraMap.values()) {
+        for (const link of (info.issuelinks as { outwardIssue?: { key: string }; inwardIssue?: { key: string } }[])) {
+          const key = link.outwardIssue?.key ?? link.inwardIssue?.key
+          if (key) linkedKeysSet.add(key)
+        }
+      }
+      const linkedMap = await fetchAllJiraIssues([...linkedKeysSet], auth)
+
+      // Upsert vào cache
+      const upsertRows: CacheRow[] = []
+      for (const bug of needFetch) {
+        const d = jiraMap.get(bug.issue_key)
+        if (!d) continue
+
+        const linked_issues: JiraBug['linked_issues'] = []
+        for (const link of ((d.issuelinks ?? []) as { outwardIssue?: { key: string }; inwardIssue?: { key: string } }[])) {
+          const key = link.outwardIssue?.key ?? link.inwardIssue?.key
+          if (!key) continue
+          const li = linkedMap.get(key)
+          if (li) linked_issues.push({ key, summary: li.summary, status: li.status, duedate: li.duedate, assignee: li.assignee })
+        }
+
+        const is_closed = d.status_color === 'green'
+        const row: CacheRow = {
+          issue_key: bug.issue_key,
+          summary:      d.summary,
+          status:       d.status,
+          status_color: d.status_color,
+          duedate:      d.duedate,
+          assignee:     d.assignee,
+          linked_issues,
+          is_closed,
+        }
+        cache.set(bug.issue_key, row)
+        upsertRows.push(row)
+      }
+
+      if (upsertRows.length > 0) {
+        await supabase.from('jira_bugs_cache').upsert(
+          upsertRows.map(r => ({ ...r, updated_at: new Date().toISOString() })),
+          { onConflict: 'issue_key' }
+        )
+        console.log(`[jira/bugs] upserted ${upsertRows.length} rows to cache`)
+      }
+    }
+
+    // ── Assemble kết quả ──────────────────────────────────────────────────────
+    const empty: CacheRow = { issue_key: '', summary: '', status: '', status_color: 'gray', duedate: null, assignee: null, linked_issues: [], is_closed: false }
+    const enriched: JiraBug[] = sheetBugs.map(bug =>
+      assembleBug(bug, cache.get(bug.issue_key) ?? { ...empty, issue_key: bug.issue_key })
+    )
+
     return NextResponse.json({ bugs: enriched })
   } catch (e: unknown) {
     return NextResponse.json({ error: String(e) }, { status: 500 })
