@@ -82,7 +82,7 @@ function statusColor(name: string) {
   return 'gray'
 }
 
-// ── Fetch tất cả Jira issues bằng POST search (tránh rate-limit & URL-length limit) ────────────
+// ── Fetch Jira issues — per-issue với concurrency giới hạn (tránh rate-limit) ────────────
 async function fetchAllJiraIssues(
   issueKeys: string[],
   auth: string
@@ -93,47 +93,38 @@ async function fetchAllJiraIssues(
   const result = new Map()
   if (issueKeys.length === 0) return result
 
-  const fields = ['summary', 'status', 'duedate', 'assignee', 'issuelinks']
-  const pageSize = 50  // nhỏ hơn để tránh timeout
+  const fields = 'summary,status,duedate,assignee,issuelinks'
+  const CONCURRENCY = 8  // tối đa 8 request song song
 
-  for (let start = 0; start < issueKeys.length; start += pageSize) {
-    const batch = issueKeys.slice(start, start + pageSize)
-    const jql   = `issueKey in (${batch.join(',')}) ORDER BY created DESC`
-
-    // Dùng POST để tránh URL-length limit với nhiều issue keys
+  async function fetchOne(key: string) {
     try {
-      const res = await fetch(`${JIRA_BASE}/rest/api/3/search`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Basic ${auth}`,
-          Accept: 'application/json',
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ jql, fields, maxResults: pageSize }),
-        cache: 'no-store',
-      })
+      const res = await fetch(
+        `${JIRA_BASE}/rest/api/3/issue/${encodeURIComponent(key)}?fields=${fields}`,
+        { headers: { Authorization: `Basic ${auth}`, Accept: 'application/json' }, cache: 'no-store' }
+      )
       if (!res.ok) {
-        const errText = await res.text().catch(() => '')
-        console.error(`[fetchAllJiraIssues] batch[${start}] POST failed: ${res.status}`, errText.slice(0, 200))
-        continue
+        console.error(`[jira] ${key} → ${res.status}`)
+        return
       }
-      const data = await res.json()
-      console.log(`[fetchAllJiraIssues] batch[${start}] got ${data.issues?.length ?? 0}/${batch.length} issues`)
-      for (const issue of (data.issues ?? [])) {
-        result.set(issue.key, {
-          summary:      issue.fields?.summary ?? '',
-          status:       issue.fields?.status?.name ?? '',
-          status_color: statusColor(issue.fields?.status?.name ?? ''),
-          duedate:      issue.fields?.duedate ?? null,
-          assignee:     issue.fields?.assignee?.displayName ?? null,
-          issuelinks:   issue.fields?.issuelinks ?? [],
-        })
-      }
+      const d = await res.json()
+      result.set(key, {
+        summary:      d.fields?.summary      ?? '',
+        status:       d.fields?.status?.name ?? '',
+        status_color: statusColor(d.fields?.status?.name ?? ''),
+        duedate:      d.fields?.duedate      ?? null,
+        assignee:     d.fields?.assignee?.displayName ?? null,
+        issuelinks:   d.fields?.issuelinks   ?? [],
+      })
     } catch (err) {
-      console.error(`[fetchAllJiraIssues] batch[${start}] error:`, err)
+      console.error(`[jira] ${key} error:`, err)
     }
   }
-  console.log(`[fetchAllJiraIssues] total fetched: ${result.size}/${issueKeys.length}`)
+
+  // Chia thành nhóm CONCURRENCY, chạy tuần tự từng nhóm
+  for (let i = 0; i < issueKeys.length; i += CONCURRENCY) {
+    await Promise.all(issueKeys.slice(i, i + CONCURRENCY).map(fetchOne))
+  }
+  console.log(`[fetchAllJiraIssues] fetched ${result.size}/${issueKeys.length}`)
   return result
 }
 
