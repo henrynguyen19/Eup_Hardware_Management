@@ -895,6 +895,26 @@ export async function POST(req: NextRequest) {
   if (jiraWriteTickets.length > 0) {
     jiraSheet = await writeJiraTicketsToSheet(jiraWriteTickets)
     console.log('[crm/sync] Jira sheet write-back:', jiraSheet)
+
+    // ── Upsert trực tiếp vào jira_bugs_cache (không cần qua Google Sheet) ─────
+    // ignoreDuplicates: true để không ghi đè Jira data (summary/status) đã fetch
+    const db = adminClient()
+    const cacheRows = jiraWriteTickets.map(t => ({
+      issue_key:    t.jiraInfo.key,
+      link:         t.jiraInfo.url,
+      ngay_tao:     t.csDate,
+      customer_code: t.custId ? String(t.custId) : null,
+      reporter:     t.handler,
+      summary:      '',
+      status:       '',
+      status_color: 'gray',
+      is_closed:    false,
+    }))
+    const { error: cacheUpsertErr } = await db.from('jira_bugs_cache').upsert(
+      cacheRows, { onConflict: 'issue_key', ignoreDuplicates: true }
+    )
+    if (cacheUpsertErr) console.error('[crm/sync] jira_bugs_cache upsert error:', cacheUpsertErr.message)
+    else console.log(`[crm/sync] jira_bugs_cache: upserted ${cacheRows.length} rows (ignoreDuplicates)`)
   }
 
   return NextResponse.json({
@@ -907,5 +927,6 @@ export async function POST(req: NextRequest) {
     rejectedCount,
     fetchErrors,
     jiraSheet,
+    jiraCacheUpserted: jiraWriteTickets.length,
   })
 }
