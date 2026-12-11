@@ -42,7 +42,9 @@ export default function JiraBugsDashboard({ userEmail, isAdmin }: Props) {
   const [syncMsg, setSyncMsg]         = useState<string | null>(null)
   const [error, setError]             = useState<string | null>(null)
   const [refreshingKey, setRefreshingKey] = useState<string | null>(null)
-  const [showClosed, setShowClosed]   = useState(false)
+  const [addKeyInput, setAddKeyInput]   = useState('')
+  const [adding, setAdding]             = useState(false)
+  const [showClosed, setShowClosed]     = useState(false)
   const [filterReporter, setFilterReporter] = useState('all')
   const [filterStatus, setFilterStatus]     = useState('all')
   const [search, setSearch]                 = useState('')
@@ -103,6 +105,24 @@ export default function JiraBugsDashboard({ userEmail, isAdmin }: Props) {
     finally { setRefreshingKey(null) }
   }
 
+  async function addBugByKey() {
+    const key = addKeyInput.trim().toUpperCase()
+    if (!key.match(/^EPB-\d+$/)) { alert('Nhập đúng định dạng: EPB-xxx'); return }
+    setAdding(true)
+    try {
+      const res  = await fetch('/api/jira/bugs/refresh', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ issue_key: key }),
+      })
+      const json = await res.json()
+      if (json.error) { alert(`Lỗi: ${json.error}`); return }
+      setAddKeyInput('')
+      await load()  // reload để hiện bug mới
+    } catch (e) { alert(`Lỗi: ${String(e)}`) }
+    finally { setAdding(false) }
+  }
+
   useEffect(() => { load() }, [])
 
   const reporters  = useMemo(() => Array.from(new Set(bugs.map(b => b.reporter).filter(Boolean))).sort(), [bugs])
@@ -138,7 +158,19 @@ export default function JiraBugsDashboard({ userEmail, isAdmin }: Props) {
               <p className="text-xs text-gray-400">{userEmail}</p>
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
+            {/* Thêm bug mới theo issue key */}
+            <div className="flex items-center gap-1">
+              <input
+                type="text" value={addKeyInput} onChange={e => setAddKeyInput(e.target.value)}
+                onKeyDown={e => e.key === 'Enter' && !adding && addBugByKey()}
+                placeholder="EPB-xxx" maxLength={12}
+                className="border border-gray-200 rounded-lg px-2 py-1.5 text-sm w-24 focus:outline-none focus:ring-2 focus:ring-blue-400" />
+              <button onClick={addBugByKey} disabled={adding || !addKeyInput.trim()}
+                className="px-2.5 py-1.5 text-sm bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-40 transition">
+                {adding ? '⏳' : '➕'}
+              </button>
+            </div>
             {/* Sync Sheet */}
             <button onClick={syncSheet} disabled={syncing || loading}
               className="px-3 py-2 text-sm border border-green-300 text-green-700 bg-green-50 hover:bg-green-100 rounded-lg transition disabled:opacity-40">
