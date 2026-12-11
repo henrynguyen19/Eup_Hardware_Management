@@ -107,7 +107,7 @@ export default function JiraBugsDashboard({ userEmail, isAdmin }: Props) {
 
   async function addBugByKey() {
     const key = addKeyInput.trim().toUpperCase()
-    if (!key.match(/^EPB-\d+$/)) { alert('Nhập đúng định dạng: EPB-xxx'); return }
+    if (!key.match(/^[A-Z]{2,10}-\d+$/)) { alert('Nhập đúng định dạng: EPB-xxx, AT-123, GO-456...'); return }
     setAdding(true)
     try {
       const res  = await fetch('/api/jira/bugs/refresh', {
@@ -164,7 +164,7 @@ export default function JiraBugsDashboard({ userEmail, isAdmin }: Props) {
               <input
                 type="text" value={addKeyInput} onChange={e => setAddKeyInput(e.target.value)}
                 onKeyDown={e => e.key === 'Enter' && !adding && addBugByKey()}
-                placeholder="EPB-xxx" maxLength={12}
+                placeholder="EPB-xxx / AT-1" maxLength={15}
                 className="border border-gray-200 rounded-lg px-2 py-1.5 text-sm w-24 focus:outline-none focus:ring-2 focus:ring-blue-400" />
               <button onClick={addBugByKey} disabled={adding || !addKeyInput.trim()}
                 className="px-2.5 py-1.5 text-sm bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-40 transition">

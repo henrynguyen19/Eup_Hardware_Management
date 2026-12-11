@@ -1,5 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createSupabaseServerClient } from '@/lib/supabase-server'
+import { createClient } from '@supabase/supabase-js'
+
+const adminClient = () =>
+  createClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.SUPABASE_SERVICE_ROLE_KEY!
+  )
 
 const JIRA_SHEET_ID  = '1NoYiwiIVjoJNBt-mqWthbcBZg2X3ToDf5WCoCPdiNsw'
 const JIRA_SHEET_GID = '1295593616'
@@ -80,32 +87,23 @@ export async function POST(req: NextRequest) {
 
     if (rows.length === 0) return NextResponse.json({ error: 'No valid rows found in sheet' }, { status: 400 })
 
-    const supabase = createSupabaseServerClient()
+    // Dùng adminClient (service role) để bypass RLS
+    const db = adminClient()
     const now = new Date().toISOString()
-    // Upsert đầy đủ Sheet fields vào jira_bugs_cache.
-    // Jira fields (summary/status/jira_updated_at) set về defaults để force re-fetch từ Jira API.
-    // ignoreDuplicates: false → luôn update Sheet fields (stt, ngay_tao, link, reporter...)
+    // jira_bugs_cache chỉ có Jira fields — chỉ upsert issue_key với defaults
+    // GET handler sẽ tự fetch Jira API điền summary/status khi có issue_key
     const cacheRows = rows.map(r => ({
       issue_key:       r.issue_key,
-      stt:             r.stt,
-      ngay_tao:        r.ngay_tao || null,
-      link:            r.link,
-      customer_code:   r.customer_code,
-      due_date_sheet:  r.due_date_sheet,
-      done_date:       r.done_date || null,
-      bug_type:        r.bug_type || null,
-      reporter:        r.reporter || null,
-      // Jira fields — reset để GET handler tự fetch lại từ Jira API
       summary:         '',
       status:          '',
       status_color:    'gray',
       is_closed:       false,
-      jira_updated_at: null,
+      jira_updated_at: null,   // null → GET handler fetch lại từ Jira ngay
       updated_at:      now,
     }))
-    const { error } = await supabase.from('jira_bugs_cache').upsert(cacheRows, {
+    const { error } = await db.from('jira_bugs_cache').upsert(cacheRows, {
       onConflict: 'issue_key',
-      ignoreDuplicates: false,  // luôn update Sheet fields
+      ignoreDuplicates: true,  // không ghi đè Jira data đã có
     })
     if (error) throw new Error(error.message)
 
