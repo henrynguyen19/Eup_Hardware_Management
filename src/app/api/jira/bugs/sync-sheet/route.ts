@@ -53,14 +53,14 @@ export async function POST(req: NextRequest) {
       issue_key: string; stt: number; ngay_tao: string; link: string
       customer_code: string | null; due_date_sheet: string | null
       done_date: string; bug_type: string; reporter: string
-      sheet_synced_at: string
     }[] = []
 
     for (const line of csv.split('\n')) {
       const cols = parseCSVRow(line)
       const link = (cols[11] ?? '').replace(/\s+/g, '')
-      if (!link.includes('atlassian.net/browse/EPB-')) continue
-      const issueKey = link.match(/EPB-\d+/)?.[0]
+      if (!link.includes('atlassian.net/browse/')) continue
+      // Chấp nhận tất cả project keys (EPB, AT, GO, HSN, UN, ...)
+      const issueKey = link.match(/\/browse\/([A-Z]{2,10}-\d+)/i)?.[1]?.toUpperCase()
       if (!issueKey) continue
       const stt = parseInt(cols[9] ?? '0')
       if (!stt || isNaN(stt)) continue
@@ -75,25 +75,37 @@ export async function POST(req: NextRequest) {
         done_date:      (cols[13] ?? '').trim(),
         bug_type:       (cols[14] ?? '').trim(),
         reporter:       (cols[15] ?? '').trim(),
-        sheet_synced_at: new Date().toISOString(),
       })
     }
 
     if (rows.length === 0) return NextResponse.json({ error: 'No valid rows found in sheet' }, { status: 400 })
 
     const supabase = createSupabaseServerClient()
-    // Upsert vào jira_bugs_cache — chỉ các fields tương thích
+    const now = new Date().toISOString()
+    // Upsert đầy đủ Sheet fields vào jira_bugs_cache.
+    // Jira fields (summary/status/jira_updated_at) set về defaults để force re-fetch từ Jira API.
+    // ignoreDuplicates: false → luôn update Sheet fields (stt, ngay_tao, link, reporter...)
     const cacheRows = rows.map(r => ({
-      issue_key:   r.issue_key,
-      summary:     '',
-      status:      '',
-      status_color:'gray',
-      is_closed:   false,
-      updated_at:  new Date().toISOString(),
+      issue_key:       r.issue_key,
+      stt:             r.stt,
+      ngay_tao:        r.ngay_tao || null,
+      link:            r.link,
+      customer_code:   r.customer_code,
+      due_date_sheet:  r.due_date_sheet,
+      done_date:       r.done_date || null,
+      bug_type:        r.bug_type || null,
+      reporter:        r.reporter || null,
+      // Jira fields — reset để GET handler tự fetch lại từ Jira API
+      summary:         '',
+      status:          '',
+      status_color:    'gray',
+      is_closed:       false,
+      jira_updated_at: null,
+      updated_at:      now,
     }))
     const { error } = await supabase.from('jira_bugs_cache').upsert(cacheRows, {
       onConflict: 'issue_key',
-      ignoreDuplicates: true,   // không ghi đè Jira data đã có
+      ignoreDuplicates: false,  // luôn update Sheet fields
     })
     if (error) throw new Error(error.message)
 
