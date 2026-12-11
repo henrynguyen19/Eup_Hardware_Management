@@ -175,10 +175,15 @@ export default function JiraBugsDashboard({ userEmail, isAdmin }: Props) {
         )}
 
         {!loading && !syncing && bugs.length === 0 && !error && (
-          <div className="text-center py-20 text-gray-400">
+          <div className="text-center py-20">
             <div className="text-5xl mb-4">🐛</div>
-            <p className="mb-3">Chưa có dữ liệu</p>
-            <p className="text-sm">Bấm <strong className="text-green-700">📥 Sync Sheet</strong> để import danh sách bug từ Google Sheets</p>
+            <p className="text-gray-500 mb-2 font-medium">Chưa có dữ liệu Jira bugs</p>
+            <p className="text-sm text-gray-400 mb-6">Bấm nút bên dưới để import danh sách bugs từ Google Sheets,<br/>sau đó hệ thống sẽ tự động tải thông tin từ Jira.</p>
+            <button onClick={syncSheet} disabled={syncing}
+              className="px-6 py-3 bg-green-600 text-white text-sm font-semibold rounded-xl hover:bg-green-700 shadow-md transition disabled:opacity-50">
+              📥 Sync Sheet để khôi phục dữ liệu
+            </button>
+            {syncMsg && <p className="mt-3 text-sm text-red-500">{syncMsg}</p>}
           </div>
         )}
 

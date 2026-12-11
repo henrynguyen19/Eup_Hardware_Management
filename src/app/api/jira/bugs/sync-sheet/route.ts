@@ -82,9 +82,18 @@ export async function POST(req: NextRequest) {
     if (rows.length === 0) return NextResponse.json({ error: 'No valid rows found in sheet' }, { status: 400 })
 
     const supabase = createSupabaseServerClient()
-    const { error } = await supabase.from('jira_bugs').upsert(rows, {
+    // Upsert vào jira_bugs_cache — chỉ các fields tương thích
+    const cacheRows = rows.map(r => ({
+      issue_key:   r.issue_key,
+      summary:     '',
+      status:      '',
+      status_color:'gray',
+      is_closed:   false,
+      updated_at:  new Date().toISOString(),
+    }))
+    const { error } = await supabase.from('jira_bugs_cache').upsert(cacheRows, {
       onConflict: 'issue_key',
-      ignoreDuplicates: false,  // cập nhật tất cả fields từ sheet
+      ignoreDuplicates: true,   // không ghi đè Jira data đã có
     })
     if (error) throw new Error(error.message)
 
