@@ -1,5 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createSupabaseServerClient } from '@/lib/supabase-server'
+import { createClient } from '@supabase/supabase-js'
+
+const adminClient = () =>
+  createClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.SUPABASE_SERVICE_ROLE_KEY!
+  )
 
 const JIRA_BASE = 'https://euptw.atlassian.net'
 
@@ -91,7 +98,8 @@ export async function POST(req: NextRequest) {
   const auth = Buffer.from(`${email}:${token}`).toString('base64')
 
   try {
-    const supabase = createSupabaseServerClient()
+    // Dùng adminClient (service role) để upsert không bị RLS block
+    const db = adminClient()
 
     // Force fetch từ Jira (bỏ qua is_closed cache)
     const issue = await fetchJiraIssue(issue_key, auth)
@@ -115,12 +123,13 @@ export async function POST(req: NextRequest) {
       updated_at:   new Date().toISOString(),
     }
 
-    await supabase.from('jira_bugs_cache').upsert({
+    const { error: upsertErr } = await db.from('jira_bugs_cache').upsert({
       ...cacheRow,
       jira_updated_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
     }, { onConflict: 'issue_key' })
-    console.log(`[jira/bugs/refresh] refreshed ${issue_key} → status=${cacheRow.status} closed=${is_closed}`)
+    if (upsertErr) console.error(`[jira/bugs/refresh] upsert error: ${upsertErr.message}`)
+    else console.log(`[jira/bugs/refresh] refreshed ${issue_key} → status=${cacheRow.status} closed=${is_closed}`)
 
     return NextResponse.json({ ok: true, data: cacheRow })
   } catch (e: unknown) {

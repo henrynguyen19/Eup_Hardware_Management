@@ -153,10 +153,15 @@ export async function GET(req: NextRequest) {
   const auth = Buffer.from(`${email}:${token}`).toString('base64')
 
   try {
-    const supabase = createSupabaseServerClient()
+    // Dùng adminClient để đọc/ghi không bị RLS block
+    const { createClient: createAdminClient } = await import('@supabase/supabase-js')
+    const db = createAdminClient(
+      process.env.NEXT_PUBLIC_SUPABASE_URL!,
+      process.env.SUPABASE_SERVICE_ROLE_KEY!
+    )
 
     // ── 1. Đọc từ jira_bugs_cache (bảng ổn định đã có sẵn) ─────────────────
-    const { data: cacheRows, error: cacheErr } = await supabase
+    const { data: cacheRows, error: cacheErr } = await db
       .from('jira_bugs_cache')
       .select('*')
       .order('issue_key', { ascending: true })
@@ -222,7 +227,7 @@ export async function GET(req: NextRequest) {
       }
 
       if (upsertRows.length > 0) {
-        const { error: upsertErr } = await supabase.from('jira_bugs_cache').upsert(
+        const { error: upsertErr } = await db.from('jira_bugs_cache').upsert(
           upsertRows, { onConflict: 'issue_key' }
         )
         if (upsertErr) console.error('[jira/bugs] upsert error:', upsertErr.message)
