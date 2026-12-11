@@ -90,20 +90,24 @@ export async function POST(req: NextRequest) {
     // Dùng adminClient (service role) để bypass RLS
     const db = adminClient()
     const now = new Date().toISOString()
-    // jira_bugs_cache chỉ có Jira fields — chỉ upsert issue_key với defaults
-    // GET handler sẽ tự fetch Jira API điền summary/status khi có issue_key
-    const cacheRows = rows.map(r => ({
-      issue_key:       r.issue_key,
-      summary:         '',
-      status:          '',
-      status_color:    'gray',
-      is_closed:       false,
-      jira_updated_at: null,   // null → GET handler fetch lại từ Jira ngay
-      updated_at:      now,
+
+    // Upsert chỉ các cột từ Sheet (không đụng Jira fields đã có: summary, status, duedate, assignee...)
+    // ON CONFLICT DO UPDATE chỉ SET các cột được liệt kê trong object → Jira fields an toàn
+    const sheetRows = rows.map(r => ({
+      issue_key:      r.issue_key,
+      stt:            r.stt,
+      ngay_tao:       r.ngay_tao || null,
+      link:           r.link,
+      customer_code:  r.customer_code,
+      due_date_sheet: r.due_date_sheet,
+      done_date:      r.done_date || null,
+      bug_type:       r.bug_type || null,
+      reporter:       r.reporter || null,
+      updated_at:     now,
     }))
-    const { error } = await db.from('jira_bugs_cache').upsert(cacheRows, {
+    const { error } = await db.from('jira_bugs_cache').upsert(sheetRows, {
       onConflict: 'issue_key',
-      ignoreDuplicates: true,  // không ghi đè Jira data đã có
+      ignoreDuplicates: false,  // update sheet fields, Jira fields không bị đụng
     })
     if (error) throw new Error(error.message)
 
