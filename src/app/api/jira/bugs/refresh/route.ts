@@ -115,7 +115,7 @@ export async function POST(req: NextRequest) {
       updated_at:   new Date().toISOString(),
     }
 
-    await supabase.from('jira_bugs').upsert({
+    await supabase.from('jira_bugs_cache').upsert({
       ...cacheRow,
       jira_updated_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
