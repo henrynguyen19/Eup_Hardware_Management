@@ -161,12 +161,57 @@ export async function GET(req: NextRequest) {
       .select('*')
       .order('stt', { ascending: true })
 
-    if (dbErr) throw new Error(dbErr.message)
-    if (!dbRows || dbRows.length === 0) {
-      return NextResponse.json({
-        bugs: [],
-        hint: 'Bảng jira_bugs chưa có dữ liệu — bấm "Sync Sheet" để import từ Google Sheets'
-      })
+    // Nếu bảng chưa tồn tại (dbErr) → thử tạo từ jira_bugs_cache
+    // Nếu bảng trống → thử migrate từ jira_bugs_cache
+    if (dbErr || !dbRows || dbRows.length === 0) {
+      if (dbErr) console.warn('[jira/bugs] jira_bugs error:', dbErr.message)
+      else console.log('[jira/bugs] jira_bugs trống → thử migrate từ jira_bugs_cache')
+
+      // Thử đọc jira_bugs_cache
+      const { data: cacheRows, error: cacheErr } = await supabase
+        .from('jira_bugs_cache')
+        .select('issue_key, summary, status, status_color, duedate, assignee, linked_issues, is_closed, updated_at')
+        .order('issue_key')
+
+      if (cacheErr || !cacheRows || cacheRows.length === 0) {
+        return NextResponse.json({
+          bugs: [],
+          hint: 'Chưa có dữ liệu Jira bugs. Vui lòng bấm "Sync Sheet" để import danh sách bugs.'
+        })
+      }
+
+      // Migrate cache → jira_bugs (chỉ upsert các fields cơ bản)
+      console.log(`[jira/bugs] migrate ${cacheRows.length} rows từ jira_bugs_cache → jira_bugs`)
+      const migrateRows = cacheRows.map((r: Record<string, unknown>) => ({
+        issue_key:       r.issue_key,
+        summary:         r.summary ?? '',
+        status:          r.status  ?? '',
+        status_color:    r.status_color ?? 'gray',
+        duedate:         r.duedate ?? null,
+        assignee:        r.assignee ?? null,
+        linked_issues:   r.linked_issues ?? [],
+        is_closed:       r.is_closed ?? false,
+        jira_updated_at: r.updated_at ?? null,
+        updated_at:      new Date().toISOString(),
+      }))
+      const { error: migrateErr } = await supabase.from('jira_bugs').upsert(migrateRows, { onConflict: 'issue_key' })
+      if (migrateErr) {
+        // jira_bugs table chưa tồn tại → trả luôn từ cache
+        console.warn('[jira/bugs] migrate failed (table missing?):', migrateErr.message)
+        const bugs = cacheRows.map((r: Record<string, unknown>) => assembleFromDb(r as unknown as DbBug))
+        return NextResponse.json({ bugs })
+      }
+
+      // Re-fetch từ jira_bugs sau migrate
+      const { data: freshRows } = await supabase.from('jira_bugs').select('*').order('stt', { ascending: true })
+      if (!freshRows || freshRows.length === 0) {
+        const bugs = cacheRows.map((r: Record<string, unknown>) => assembleFromDb(r as unknown as DbBug))
+        return NextResponse.json({ bugs })
+      }
+      // Tiếp tục với freshRows như dbRows bình thường
+      const rows2 = freshRows as DbBug[]
+      const bugs2: JiraBug[] = rows2.map(assembleFromDb)
+      return NextResponse.json({ bugs: bugs2 })
     }
 
     const rows = dbRows as DbBug[]
