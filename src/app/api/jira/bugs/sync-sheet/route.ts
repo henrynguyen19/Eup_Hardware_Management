@@ -65,8 +65,8 @@ export async function POST(req: NextRequest) {
     for (const line of csv.split('\n')) {
       const cols = parseCSVRow(line)
       const link = (cols[11] ?? '').replace(/\s+/g, '')
-      if (!link.includes('atlassian.net/browse/')) continue
-      // Chấp nhận tất cả project keys (EPB, AT, GO, HSN, UN, ...)
+      // Chỉ lấy bug từ Jira EUP (euptw.atlassian.net), bỏ qua link Jira của customer
+      if (!link.includes('euptw.atlassian.net/browse/')) continue
       const issueKey = link.match(/\/browse\/([A-Z]{2,10}-\d+)/i)?.[1]?.toUpperCase()
       if (!issueKey) continue
       const stt = parseInt(cols[9] ?? '0')
