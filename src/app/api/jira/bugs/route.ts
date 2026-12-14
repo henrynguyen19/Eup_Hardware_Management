@@ -164,6 +164,7 @@ export async function GET(req: NextRequest) {
     const { data: cacheRows, error: cacheErr } = await db
       .from('jira_bugs_cache')
       .select('*')
+      .like('issue_key', 'EPB-%')
       .order('issue_key', { ascending: true })
 
     if (cacheErr) {
