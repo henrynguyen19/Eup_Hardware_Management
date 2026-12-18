@@ -41,11 +41,18 @@ function getISOWeekKey(isoDate: string): { weekKey: string; weekLabel: string; y
 // ── Main rebuild function ─────────────────────────────────────────────────────
 export async function rebuildWeeklyStats(
   db: SupabaseClient,
-  opts: { year?: number } = {}
+  opts: { year?: number; dateFrom?: string; dateTo?: string } = {}
 ): Promise<{ ok: boolean; weeks: number; totalRows: number; error?: string }> {
-  const year      = opts.year ?? new Date().getFullYear()
-  const yearStart = `${year}-01-01`
-  const yearEnd   = `${year}-12-31`
+  let yearStart: string
+  let yearEnd: string
+  if (opts.dateFrom && opts.dateTo) {
+    yearStart = opts.dateFrom
+    yearEnd   = opts.dateTo
+  } else {
+    const year = opts.year ?? new Date().getFullYear()
+    yearStart  = `${year}-01-01`
+    yearEnd    = `${year}-12-31`
+  }
 
   // ── Fetch tất cả tickets trong năm (chỉ 2 cột nhỏ) ──
   const PAGE_SIZE = 1000
