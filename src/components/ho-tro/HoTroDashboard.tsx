@@ -1764,7 +1764,15 @@ export default function HoTroDashboard({ userEmail, isAdmin, canWrite, staffConf
     const cacheKey = `hotro-weekly-stats-${new Date().toISOString().slice(0, 10)}`
     try {
       const cached = localStorage.getItem(cacheKey)
-      if (cached) { setYearWeekStats(JSON.parse(cached)); return }
+      if (cached) {
+        const parsed = JSON.parse(cached)
+        // Chỉ dùng cache nếu có đủ dữ liệu (≥ 5 tuần)
+        if ((parsed?.weekTotalData?.length ?? 0) >= 5) {
+          setYearWeekStats(parsed); return
+        }
+        // Cache cũ có ít tuần → xóa và fetch lại
+        localStorage.removeItem(cacheKey)
+      }
     } catch { /* ignore localStorage error */ }
 
     setYearWeekLoading(true)
