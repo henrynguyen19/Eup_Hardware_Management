@@ -1809,6 +1809,10 @@ export default function HoTroDashboard({ userEmail, isAdmin, canWrite, staffConf
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { if (activeTab === 'stats' || activeTab === 'team') fetchStatsData() }, [activeTab, periodMode, selectedWeekKey, selectedMonthIdx, selectedDay, rangeFrom, rangeTo])
 
+  // Auto-load weekly trend (26 tuần) khi vào tab stats — dùng cho Chart 1
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { if (activeTab === 'stats' && !yearWeekStats && !yearWeekLoading) fetchYearWeekStats() }, [activeTab])
+
   // ── CRM Ticket List (Tab Yêu cầu) ────────────────────────────
   interface CRMTicketRow {
     id: number; code: string; ticket_date: string; cs_update_time: string | null
@@ -3022,21 +3026,25 @@ export default function HoTroDashboard({ userEmail, isAdmin, canWrite, staffConf
 
                 {/* Row 1 — 4 charts */}
                 <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 mb-4">
-                  {/* Chart 1: Total number of request */}
+                  {/* Chart 1: Weekly total trend (26 tuần / 6 tháng) */}
                   <div className={C8}>
-                    <p className="text-xs font-semibold text-gray-600 mb-2">{t.hoTro.chartTotalTitle}</p>
-                    <ResponsiveContainer width="100%" height={160}>
-                      <ComposedChart data={chartTotal} margin={{top:4,right:4,bottom:0,left:-20}}>
-                        <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
-                        <XAxis dataKey="date" {...xP} />
-                        <YAxis {...yP} />
-                        <Tooltip />
-                        <Legend wrapperStyle={{fontSize:9}} />
-                        <Bar dataKey="Tổng YC" fill="#60a5fa" radius={[2,2,0,0]} />
-                        <Bar dataKey="#f Nhanh" fill="#34d399" radius={[2,2,0,0]} />
-                        <Line type="monotone" dataKey="Cần XĐ" stroke="#f87171" strokeWidth={1.5} dot={{r:2}} />
-                      </ComposedChart>
-                    </ResponsiveContainer>
+                    <p className="text-xs font-semibold text-gray-600 mb-1">Total Requests — 26 weeks</p>
+                    <p className="text-[10px] text-gray-400 mb-2">Weekly trend · last 6 months</p>
+                    {yearWeekLoading ? (
+                      <div className="flex items-center justify-center h-[140px] text-gray-400 text-xs">⏳ Loading…</div>
+                    ) : (yearWeekStats?.weekTotalData ?? []).length > 0 ? (
+                      <ResponsiveContainer width="100%" height={140}>
+                        <BarChart data={yearWeekStats!.weekTotalData} margin={{top:4,right:4,bottom:0,left:-20}}>
+                          <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
+                          <XAxis dataKey="weekLabel" {...xP} interval="preserveStartEnd" />
+                          <YAxis {...yP} />
+                          <Tooltip formatter={(v: number) => [v, 'Total']} />
+                          <Bar dataKey="total" name="Total" fill="#60a5fa" radius={[2,2,0,0]} />
+                        </BarChart>
+                      </ResponsiveContainer>
+                    ) : (
+                      <div className="flex items-center justify-center h-[140px] text-gray-400 text-xs">No data</div>
+                    )}
                   </div>
 
                   {/* Chart 2: Response time breakdown */}
