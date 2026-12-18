@@ -3033,14 +3033,23 @@ export default function HoTroDashboard({ userEmail, isAdmin, canWrite, staffConf
                     {yearWeekLoading ? (
                       <div className="flex items-center justify-center h-[140px] text-gray-400 text-xs">⏳ Loading…</div>
                     ) : (yearWeekStats?.weekTotalData ?? []).length > 0 ? (
-                      <ResponsiveContainer width="100%" height={140}>
-                        <BarChart data={yearWeekStats!.weekTotalData} margin={{top:4,right:4,bottom:0,left:-20}}>
+                      <ResponsiveContainer width="100%" height={150}>
+                        <LineChart data={yearWeekStats!.weekTotalData} margin={{top:16,right:8,bottom:0,left:-20}}>
                           <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
                           <XAxis dataKey="weekLabel" {...xP} interval="preserveStartEnd" />
                           <YAxis {...yP} />
                           <Tooltip formatter={(v: number) => [v, 'Total']} />
-                          <Bar dataKey="total" name="Total" fill="#60a5fa" radius={[2,2,0,0]} />
-                        </BarChart>
+                          <Line
+                            type="monotone"
+                            dataKey="total"
+                            name="Total"
+                            stroke="#3b82f6"
+                            strokeWidth={2}
+                            dot={{ r: 3, fill: '#3b82f6' }}
+                            activeDot={{ r: 5 }}
+                            label={{ position: 'top', fontSize: 9, fill: '#374151', formatter: (v: number) => v }}
+                          />
+                        </LineChart>
                       </ResponsiveContainer>
                     ) : (
                       <div className="flex items-center justify-center h-[140px] text-gray-400 text-xs">No data</div>
