@@ -58,8 +58,8 @@ export async function GET(req: NextRequest) {
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
 
-  // Nếu bảng rỗng → rebuild toàn bộ 6 tháng lịch sử lần đầu
-  if (!rawData || rawData.length === 0) {
+  // Nếu bảng có < 5 tuần → rebuild toàn bộ 6 tháng lịch sử
+  if (!rawData || rawData.length < 5) {
     const result = await rebuildWeeklyStats(db, { dateFrom, dateTo })
     if (!result.ok) return NextResponse.json({ error: result.error }, { status: 500 })
 
