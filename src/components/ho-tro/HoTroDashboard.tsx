@@ -3380,19 +3380,21 @@ export default function HoTroDashboard({ userEmail, isAdmin, canWrite, staffConf
                     )}
                   </div>
 
-                  {/* Chart B: Error type trend theo tuần */}
+                  {/* Chart B: Error type trend — 26 tuần từ yearWeekStats */}
                   <div className={C8}>
                     <p className="text-xs font-semibold text-gray-600 mb-1">Xu hướng lỗi nổi bật theo tuần</p>
-                    <p className="text-xs text-gray-400 mb-2">Theo dõi sự bất thường của từng loại lỗi qua từng tuần</p>
-                    {weekErrData.length > 0 ? (
+                    <p className="text-xs text-gray-400 mb-2">Theo dõi sự bất thường của từng loại lỗi qua từng tuần · 6 tháng</p>
+                    {yearWeekLoading ? (
+                      <div className="flex items-center justify-center h-[200px] text-gray-400 text-xs">⏳ Loading…</div>
+                    ) : (yearWeekStats?.weekErrData ?? []).length > 0 ? (
                       <ResponsiveContainer width="100%" height={200}>
-                        <LineChart data={weekErrData} margin={{ top: 4, right: 8, bottom: 0, left: -20 }}>
+                        <LineChart data={yearWeekStats!.weekErrData} margin={{ top: 4, right: 8, bottom: 0, left: -20 }}>
                           <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
-                          <XAxis dataKey="weekLabel" tick={{ fontSize: 9 }} />
+                          <XAxis dataKey="weekLabel" tick={{ fontSize: 9 }} interval="preserveStartEnd" />
                           <YAxis tick={{ fontSize: 9 }} />
                           <Tooltip />
                           <Legend wrapperStyle={{ fontSize: 9 }} />
-                          {KEY_ERRORS.filter(e => Object.keys(byErrorTotal).includes(e)).map(e => (
+                          {KEY_ERRORS.map(e => (
                             <Line key={e} type="monotone" dataKey={e}
                               stroke={ERR_COLORS[e] ?? '#6b7280'}
                               strokeWidth={2} dot={{ r: 3 }}
