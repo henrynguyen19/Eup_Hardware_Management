@@ -207,8 +207,11 @@ export async function GET(req: NextRequest) {
 
   } catch (err) {
     const msg = String(err)
-    if (msg.toLowerCase().includes('session') || msg.toLowerCase().includes('login')) {
+    // Invalidate session nếu CRM trả 403/401 hoặc lỗi session/login
+    if (msg.includes('403') || msg.includes('401') ||
+        msg.toLowerCase().includes('session') || msg.toLowerCase().includes('login')) {
       await invalidateCRMSession(user.id)
+      return Response.json({ error: 'CRM session expired — please retry' }, { status: 401 })
     }
     return Response.json({ error: msg }, { status: 500 })
   }

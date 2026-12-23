@@ -251,7 +251,7 @@ export async function POST(req: NextRequest) {
   } catch (err) {
     const msg = String(err)
     console.error('[crm/customer-lookup]', msg)
-    if (msg.toLowerCase().includes('session') || msg.toLowerCase().includes('login')) {
+    if (msg.includes('403') || msg.includes('401') || msg.toLowerCase().includes('session') || msg.toLowerCase().includes('login')) {
       const supabase = createSupabaseServerClient()
       const { data: { user } } = await supabase.auth.getUser()
       if (user) await invalidateCRMSession(user.id)
