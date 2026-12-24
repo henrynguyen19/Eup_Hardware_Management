@@ -23,7 +23,7 @@ export async function GET() {
 
   const DEST_LABEL: Record<string, string> = {
     old_device: 'Trả lại sử dụng',
-    supplier:   'Gửi NCC (RMA)',
+    supplier:   'Gửi sửa chữa',
     scrap:      'Báo phế',
   }
 

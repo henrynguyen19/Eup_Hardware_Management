@@ -2430,7 +2430,7 @@ function DeviceAgeTab({ t }: { t: (vi: string, en: string) => string }) {
                 <th className="px-4 py-2">{t('Nhóm tuổi','Age Group')}</th>
                 <th className="px-4 py-2 text-right">{t('Tổng','Total')}</th>
                 <th className="px-4 py-2 text-right text-emerald-600">{t('Trả lại SD','Returned')}</th>
-                <th className="px-4 py-2 text-right text-purple-600">{t('Gửi NCC','RMA')}</th>
+                <th className="px-4 py-2 text-right text-purple-600">{t('Gửi sửa chữa','Repair')}</th>
                 <th className="px-4 py-2 text-right text-red-600">{t('Báo phế','Scrap')}</th>
               </tr>
             </thead>
